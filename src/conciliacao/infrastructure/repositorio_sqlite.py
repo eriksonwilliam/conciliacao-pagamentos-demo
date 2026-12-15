@@ -14,6 +14,7 @@ from conciliacao.domain.importacao import (
     Procedencia,
     Registro,
 )
+from conciliacao.domain.revisao import Acao, Assinatura, Decisao
 
 # Cada item é uma versão do esquema. Migração aplicada não muda: acrescente outra.
 MIGRACOES: tuple[tuple[str, ...], ...] = (
@@ -90,6 +91,67 @@ MIGRACOES: tuple[tuple[str, ...], ...] = (
                 REFERENCES registros (origem, identificador)
         )
         """,
+    ),
+    (
+        # O UNIQUE em anula impede desfazer a mesma decisão duas vezes.
+        """
+        CREATE TABLE decisoes (
+            numero INTEGER PRIMARY KEY,
+            acao TEXT NOT NULL CHECK (acao IN ('casar', 'esperado', 'manter', 'desfazer')),
+            autor TEXT NOT NULL,
+            comentario TEXT NOT NULL CHECK (comentario <> ''),
+            decidida_em TEXT NOT NULL,
+            valor_em_aberto_centavos INTEGER NOT NULL,
+            anula INTEGER UNIQUE REFERENCES decisoes (numero),
+            CHECK ((acao = 'desfazer') = (anula IS NOT NULL))
+        )
+        """,
+        """
+        CREATE TABLE decisoes_registros (
+            decisao_numero INTEGER NOT NULL REFERENCES decisoes (numero),
+            origem TEXT NOT NULL,
+            identificador TEXT NOT NULL,
+            PRIMARY KEY (decisao_numero, origem, identificador),
+            FOREIGN KEY (origem, identificador) REFERENCES registros (origem, identificador)
+        )
+        """,
+        # A trilha de auditoria só cresce.
+        *(
+            f"""
+            CREATE TRIGGER {tabela}_sem_{operacao} BEFORE {operacao} ON {tabela}
+            BEGIN SELECT RAISE(ABORT, 'o histórico de decisões não pode ser alterado'); END
+            """
+            for tabela in ("decisoes", "decisoes_registros")
+            for operacao in ("UPDATE", "DELETE")
+        ),
+        # O SQLite não remove NOT NULL de uma coluna, então a tabela é recriada
+        # para aceitar casamentos feitos por uma decisão em vez de uma execução.
+        """
+        CREATE TABLE casamentos_com_decisao (
+            conciliacao_id TEXT REFERENCES conciliacoes (id),
+            decisao_numero INTEGER UNIQUE REFERENCES decisoes (numero),
+            origem_interna TEXT NOT NULL DEFAULT 'interno' CHECK (origem_interna = 'interno'),
+            identificador_interno TEXT NOT NULL UNIQUE,
+            origem_externa TEXT NOT NULL DEFAULT 'externo' CHECK (origem_externa = 'externo'),
+            identificador_externo TEXT NOT NULL UNIQUE,
+            regra TEXT NOT NULL,
+            confianca TEXT NOT NULL,
+            CHECK ((conciliacao_id IS NULL) <> (decisao_numero IS NULL)),
+            CHECK ((regra = 'manual') = (decisao_numero IS NOT NULL)),
+            FOREIGN KEY (origem_interna, identificador_interno)
+                REFERENCES registros (origem, identificador),
+            FOREIGN KEY (origem_externa, identificador_externo)
+                REFERENCES registros (origem, identificador)
+        )
+        """,
+        """
+        INSERT INTO casamentos_com_decisao
+            (conciliacao_id, identificador_interno, identificador_externo, regra, confianca)
+        SELECT conciliacao_id, identificador_interno, identificador_externo, regra, confianca
+        FROM casamentos
+        """,
+        "DROP TABLE casamentos",
+        "ALTER TABLE casamentos_com_decisao RENAME TO casamentos",
     ),
 )
 
@@ -211,6 +273,61 @@ class RepositorioSqlite:
             (Origem(origem), identificador): Procedencia(importacao_id, nome_arquivo, linha)
             for origem, identificador, importacao_id, nome_arquivo, linha in linhas
         }
+
+    def listar_decisoes(self) -> list[Decisao]:
+        registros: dict[int, set[tuple[Origem, str]]] = {}
+        for numero, origem, identificador in self._conexao.execute(
+            "SELECT decisao_numero, origem, identificador FROM decisoes_registros"
+        ):
+            registros.setdefault(numero, set()).add((Origem(origem), identificador))
+        linhas = self._conexao.execute(
+            "SELECT numero, acao, autor, comentario, decidida_em, valor_em_aberto_centavos, anula"
+            " FROM decisoes ORDER BY numero"
+        )
+        return [
+            Decisao(
+                numero=numero,
+                acao=Acao(acao),
+                assinatura=Assinatura(autor, comentario),
+                decidida_em=datetime.fromisoformat(decidida_em),
+                registros=frozenset(registros[numero]),
+                valor_em_aberto_centavos=valor,
+                anula=anula,
+            )
+            for numero, acao, autor, comentario, decidida_em, valor, anula in linhas
+        ]
+
+    def salvar_decisao(self, decisao: Decisao) -> None:
+        self._conexao.execute(
+            "INSERT INTO decisoes VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                decisao.numero,
+                decisao.acao,
+                decisao.assinatura.autor,
+                decisao.assinatura.comentario,
+                decisao.decidida_em.isoformat(),
+                decisao.valor_em_aberto_centavos,
+                decisao.anula,
+            ),
+        )
+        self._conexao.executemany(
+            "INSERT INTO decisoes_registros VALUES (?, ?, ?)",
+            [
+                (decisao.numero, origem, identificador)
+                for origem, identificador in sorted(decisao.registros)
+            ],
+        )
+
+    def salvar_casamento_manual(self, numero: int, interno: str, externo: str) -> None:
+        casamento = Casamento(interno, externo, Regra.MANUAL)
+        self._conexao.execute(
+            "INSERT INTO casamentos (decisao_numero, identificador_interno,"
+            " identificador_externo, regra, confianca) VALUES (?, ?, ?, ?, ?)",
+            (numero, interno, externo, casamento.regra, casamento.confianca),
+        )
+
+    def remover_casamento_manual(self, numero: int) -> None:
+        self._conexao.execute("DELETE FROM casamentos WHERE decisao_numero = ?", (numero,))
 
     def salvar_conciliacao(self, conciliacao: Conciliacao) -> None:
         self._conexao.execute(

@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 from conciliacao.domain.casamento import (
+    REGRAS_AUTOMATICAS,
     Candidato,
     Casamento,
     Confianca,
@@ -108,7 +109,7 @@ def test_par_exato_nao_e_desfeito_por_outro_de_mesma_referencia_e_valor_diferent
     )
 
 
-@pytest.mark.parametrize("regra", list(Regra))
+@pytest.mark.parametrize("regra", REGRAS_AUTOMATICAS)
 @pytest.mark.parametrize(("quantos_internos", "quantos_externos"), [(1, 2), (2, 1), (2, 2)])
 def test_ambiguo_nao_concilia_em_nenhuma_ordem(
     regra: Regra, quantos_internos: int, quantos_externos: int

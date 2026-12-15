@@ -131,6 +131,26 @@ def test_banco_da_versao_anterior_e_migrado_sem_perder_registros(
 
     repositorio = RepositorioSqlite(conexao)
 
-    assert conexao.execute("PRAGMA user_version").fetchone() == (2,)
+    assert conexao.execute("PRAGMA user_version").fetchone() == (len(MIGRACOES),)
     assert len(repositorio.listar_pagamentos(Origem.INTERNO)) == 2
     assert repositorio.listar_casamentos() == []
+
+
+def test_migracao_da_versao_dois_preserva_casamentos(
+    conexao: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as contexto:
+        contexto.setattr(repositorio_sqlite, "MIGRACOES", MIGRACOES[:2])
+        antigo = RepositorioSqlite(conexao)
+        importar = ImportarArquivo(antigo, lambda: INSTANTE, count(1).__next__)
+        importar.executar("internos.csv", arquivo(*INTERNOS), Origem.INTERNO)
+        importar.executar("externos.csv", arquivo(*EXTERNOS), Origem.EXTERNO)
+        ConciliarRegistros(antigo, lambda: INSTANTE, lambda: "antiga").executar()
+    antes = casamentos_gravados(conexao)
+    assert len(antes) == 2
+
+    RepositorioSqlite(conexao)
+
+    assert conexao.execute("PRAGMA user_version").fetchone() == (len(MIGRACOES),)
+    assert casamentos_gravados(conexao) == antes
+    assert conexao.execute("PRAGMA foreign_key_check").fetchall() == []

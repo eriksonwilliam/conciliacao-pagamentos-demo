@@ -165,6 +165,64 @@ def test_caso_com_dois_tipos_conta_nos_dois_mas_uma_vez_no_total() -> None:
     assert (totalizar(casos).quantidade, totalizar(casos).valor_em_aberto_centavos) == (1, 50)
 
 
+@pytest.mark.parametrize(
+    ("valor_externo", "data", "prioridade", "severidade"),
+    [
+        (500000, "2026-01-08", 0, "baixa"),
+        (500000, "2026-01-09", 500000, "alta"),
+        (500001, "2026-01-09", 500001, "alta"),
+        (500001, "2026-01-08", 1, "baixa"),
+    ],
+    ids=["3 dias", "4 dias", "4 dias e 1 centavo", "3 dias e 1 centavo"],
+)
+def test_data_incorreta_e_priorizada_pelo_valor_envolvido(
+    valor_externo: int, data: str, prioridade: int, severidade: str
+) -> None:
+    (caso,) = divergir(
+        [pagamento("INT-1", "A", 500000)], [pagamento("EXT-1", "A", valor_externo, data)]
+    )
+    assert (caso.valor_de_prioridade_centavos, caso.severidade) == (prioridade, severidade)
+    assert caso.valor_em_aberto_centavos == valor_externo - 500000
+
+
+@pytest.mark.parametrize(
+    ("valor", "severidade"),
+    [(9999, "baixa"), (10000, "media"), (99999, "media"), (100000, "alta")],
+)
+def test_data_incorreta_segue_as_mesmas_faixas_de_valor(valor: int, severidade: str) -> None:
+    (caso,) = divergir(
+        [pagamento("INT-1", "A", valor)], [pagamento("EXT-1", "A", valor, "2026-02-05")]
+    )
+    assert (caso.severidade, caso.valor_em_aberto_centavos) == (severidade, 0)
+
+
+def test_valor_envolvido_considera_o_registro_ja_casado_do_caso() -> None:
+    (caso,) = divergir(
+        [pagamento("INT-1", "A", 500000)],
+        [pagamento("EXT-1", "A", 500000), pagamento("EXT-2", "A", 1000, "2026-01-25")],
+    )
+    assert ids(caso.relacionados) == ["FIC-INT-1"]
+    assert (caso.valor_em_aberto_centavos, caso.valor_de_prioridade_centavos) == (1000, 500000)
+    assert caso.severidade == "alta"
+
+
+def test_mesma_severidade_e_valor_desempata_pela_pendencia_mais_antiga() -> None:
+    casos = divergir(
+        [pagamento("INT-1", "A", data="2026-01-09"), pagamento("INT-2", "B", data="2026-01-03")],
+        [pagamento("EXT-3", "C", data="2026-01-06")],
+    )
+    assert [caso.pendente_desde.day for caso in casos] == [3, 6, 9]
+
+
+def test_codigo_do_caso_depende_so_dos_registros_pendentes() -> None:
+    interno, externo = pagamento("INT-1", "A"), pagamento("EXT-1", "A", 1)
+    (caso,) = divergir([interno], [externo])
+    (caso_repetido,) = divergir([interno], [externo])
+    (caso_maior,) = divergir([interno], [externo, pagamento("EXT-2", "A", 2)])
+    assert caso.codigo == caso_repetido.codigo
+    assert caso.codigo != caso_maior.codigo
+
+
 def test_casos_saem_por_severidade_e_valor_em_aberto() -> None:
     internos = [
         pagamento("INT-1", "A", 100),

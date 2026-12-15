@@ -5,6 +5,7 @@ from typing import Protocol
 
 from conciliacao.domain.casamento import Casamento, Conciliacao
 from conciliacao.domain.importacao import Importacao, Origem, Pagamento, Procedencia
+from conciliacao.domain.revisao import Decisao
 
 type Relogio = Callable[[], datetime]
 type GeradorDeId = Callable[[], str]
@@ -44,3 +45,15 @@ class ConsultaDeRegistros(Protocol):
     def listar_casamentos(self) -> list[Casamento]: ...
 
     def listar_procedencias(self) -> dict[tuple[Origem, str], Procedencia]: ...
+
+    def listar_decisoes(self) -> list[Decisao]: ...
+
+
+class RepositorioDeRevisoes(ConsultaDeRegistros, Protocol):
+    def salvar_decisao(self, decisao: Decisao) -> None: ...
+
+    def salvar_casamento_manual(self, numero: int, interno: str, externo: str) -> None: ...
+
+    def remover_casamento_manual(self, numero: int) -> None:
+        """Não faz nada se a decisão não tiver criado um casamento."""
+        ...
