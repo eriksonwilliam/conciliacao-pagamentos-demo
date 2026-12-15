@@ -23,7 +23,34 @@ Demonstrar como registros internos de pagamento podem ser comparados com uma fon
 
 ## Dados
 
-Todos os pagamentos, empresas, documentos, valores e arquivos usados neste repositório são fictícios e servem apenas para fins de estudo e portfólio.
+Todos os pagamentos, empresas, documentos, valores e arquivos usados neste repositório são fictícios e servem apenas para fins de estudo e portfólio. Os arquivos de exemplo ficam em `dados-ficticios/` e usam o prefixo `FIC-`.
+
+## Como executar
+
+Requer Python 3.12 ou superior. A aplicação usa só a biblioteca padrão; `pytest` e `pytest-cov` entram apenas no desenvolvimento.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate   # no Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+
+python -m conciliacao importar dados-ficticios/pagamentos-com-erros.csv --origem interno
+pytest                      # falha se a cobertura ficar abaixo de 100%
+```
+
+Os dados são gravados em um arquivo SQLite (`conciliacao.db`, ou o caminho passado em `--banco`).
+
+## Importação
+
+O arquivo é um CSV em UTF-8, separado por vírgula, com o cabeçalho `identificador,data,valor,referencia`. Os quatro campos são obrigatórios, a data segue `AAAA-MM-DD` e o valor é positivo, com ponto e duas casas (`150.00`). A origem, `interno` ou `externo`, é informada no comando.
+
+- **Arquivo recusado por inteiro:** vazio, sem linhas de dados, fora de UTF-8 ou com outro cabeçalho. Nada é gravado.
+- **Linha rejeitada:** fica guardada com número, conteúdo original e todos os motivos; as linhas válidas são importadas normalmente. Linhas em branco são ignoradas.
+- **Identificador repetido no arquivo:** vale a primeira ocorrência com campos válidos; as demais são rejeitadas com a indicação da linha original.
+- **Mesmo arquivo de novo:** se conteúdo e origem forem iguais, nada é gravado e o resumo original é exibido, mesmo que o nome tenha mudado.
+- **Identificador já importado por outro arquivo da mesma origem:** rejeitado como `ja_importado` ou, se os dados mudaram, `conflito_com_importado`. O registro existente não é alterado.
+
+Cada registro aceito aponta para a importação e a linha de origem. A importação guarda nome do arquivo, SHA-256, origem, horário em UTC e totais.
 
 ## Como acompanhar
 
