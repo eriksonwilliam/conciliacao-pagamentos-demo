@@ -1,0 +1,194 @@
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date, datetime
+
+from conciliacao.domain.importacao import (
+    CodigoMotivo,
+    Importacao,
+    LinhaRejeitada,
+    Motivo,
+    Origem,
+    Pagamento,
+    Registro,
+)
+
+# Cada item é uma versão do esquema. Migração aplicada não muda: acrescente outra.
+MIGRACOES: tuple[tuple[str, ...], ...] = (
+    (
+        # UNIQUE (origem, sha256) impede repetir o arquivo e serve a buscar_por_hash.
+        """
+        CREATE TABLE importacoes (
+            id TEXT PRIMARY KEY,
+            nome_arquivo TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            origem TEXT NOT NULL CHECK (origem IN ('interno', 'externo')),
+            importado_em TEXT NOT NULL,
+            total_aceitos INTEGER NOT NULL,
+            total_rejeitados INTEGER NOT NULL,
+            UNIQUE (origem, sha256)
+        )
+        """,
+        # UNIQUE (origem, identificador) impede duplicar e serve a buscar_pagamento.
+        """
+        CREATE TABLE registros (
+            importacao_id TEXT NOT NULL REFERENCES importacoes (id),
+            linha INTEGER NOT NULL,
+            origem TEXT NOT NULL,
+            identificador TEXT NOT NULL,
+            data TEXT NOT NULL,
+            valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+            referencia TEXT NOT NULL,
+            PRIMARY KEY (importacao_id, linha),
+            UNIQUE (origem, identificador)
+        )
+        """,
+        """
+        CREATE TABLE linhas_rejeitadas (
+            importacao_id TEXT NOT NULL REFERENCES importacoes (id),
+            linha INTEGER NOT NULL,
+            conteudo TEXT NOT NULL,
+            PRIMARY KEY (importacao_id, linha)
+        )
+        """,
+        """
+        CREATE TABLE motivos_rejeicao (
+            importacao_id TEXT NOT NULL,
+            linha INTEGER NOT NULL,
+            ordem INTEGER NOT NULL,
+            codigo TEXT NOT NULL,
+            mensagem TEXT NOT NULL,
+            PRIMARY KEY (importacao_id, linha, ordem),
+            FOREIGN KEY (importacao_id, linha)
+                REFERENCES linhas_rejeitadas (importacao_id, linha)
+        )
+        """,
+    ),
+)
+
+
+class RepositorioSqlite:
+    def __init__(self, conexao: sqlite3.Connection) -> None:
+        self._conexao = conexao
+        # As transações são abertas explicitamente em transacao().
+        self._conexao.isolation_level = None
+        self._conexao.execute("PRAGMA foreign_keys = ON")
+        self._migrar()
+
+    @contextmanager
+    def transacao(self) -> Iterator[None]:
+        # IMMEDIATE bloqueia outro escritor desde a leitura: duas importações
+        # simultâneas do mesmo arquivo viram uma nova e uma repetida.
+        self._conexao.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._conexao.execute("ROLLBACK")
+            raise
+        self._conexao.execute("COMMIT")
+
+    def buscar_por_hash(self, origem: Origem, sha256: str) -> Importacao | None:
+        linha = self._conexao.execute(
+            "SELECT id, nome_arquivo, importado_em FROM importacoes"
+            " WHERE origem = ? AND sha256 = ?",
+            (origem, sha256),
+        ).fetchone()
+        if linha is None:
+            return None
+        importacao_id, nome_arquivo, importado_em = linha
+        return Importacao(
+            id=importacao_id,
+            nome_arquivo=nome_arquivo,
+            sha256=sha256,
+            origem=origem,
+            importado_em=datetime.fromisoformat(importado_em),
+            registros=self._carregar_registros(importacao_id),
+            rejeitadas=self._carregar_rejeitadas(importacao_id),
+        )
+
+    def buscar_pagamento(self, origem: Origem, identificador: str) -> Pagamento | None:
+        linha = self._conexao.execute(
+            "SELECT data, valor_centavos, referencia FROM registros"
+            " WHERE origem = ? AND identificador = ?",
+            (origem, identificador),
+        ).fetchone()
+        if linha is None:
+            return None
+        data, valor_centavos, referencia = linha
+        return Pagamento(identificador, date.fromisoformat(data), valor_centavos, referencia)
+
+    def salvar(self, importacao: Importacao) -> None:
+        self._conexao.execute(
+            "INSERT INTO importacoes VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                importacao.id,
+                importacao.nome_arquivo,
+                importacao.sha256,
+                importacao.origem,
+                importacao.importado_em.isoformat(),
+                importacao.total_aceitos,
+                importacao.total_rejeitados,
+            ),
+        )
+        self._conexao.executemany(
+            "INSERT INTO registros VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    importacao.id,
+                    registro.linha,
+                    importacao.origem,
+                    registro.pagamento.identificador,
+                    registro.pagamento.data.isoformat(),
+                    registro.pagamento.valor_centavos,
+                    registro.pagamento.referencia,
+                )
+                for registro in importacao.registros
+            ],
+        )
+        self._conexao.executemany(
+            "INSERT INTO linhas_rejeitadas VALUES (?, ?, ?)",
+            [(importacao.id, item.linha, item.conteudo) for item in importacao.rejeitadas],
+        )
+        self._conexao.executemany(
+            "INSERT INTO motivos_rejeicao VALUES (?, ?, ?, ?, ?)",
+            [
+                (importacao.id, item.linha, ordem, motivo.codigo, motivo.mensagem)
+                for item in importacao.rejeitadas
+                for ordem, motivo in enumerate(item.motivos)
+            ],
+        )
+
+    def _carregar_registros(self, importacao_id: str) -> tuple[Registro, ...]:
+        linhas = self._conexao.execute(
+            "SELECT linha, identificador, data, valor_centavos, referencia FROM registros"
+            " WHERE importacao_id = ? ORDER BY linha",
+            (importacao_id,),
+        )
+        return tuple(
+            Registro(numero, Pagamento(identificador, date.fromisoformat(data), valor, referencia))
+            for numero, identificador, data, valor, referencia in linhas
+        )
+
+    def _carregar_rejeitadas(self, importacao_id: str) -> tuple[LinhaRejeitada, ...]:
+        motivos: dict[int, list[Motivo]] = {}
+        for numero, codigo, mensagem in self._conexao.execute(
+            "SELECT linha, codigo, mensagem FROM motivos_rejeicao"
+            " WHERE importacao_id = ? ORDER BY linha, ordem",
+            (importacao_id,),
+        ):
+            motivos.setdefault(numero, []).append(Motivo(CodigoMotivo(codigo), mensagem))
+        linhas = self._conexao.execute(
+            "SELECT linha, conteudo FROM linhas_rejeitadas WHERE importacao_id = ? ORDER BY linha",
+            (importacao_id,),
+        )
+        return tuple(
+            LinhaRejeitada(numero, conteudo, tuple(motivos[numero])) for numero, conteudo in linhas
+        )
+
+    def _migrar(self) -> None:
+        with self.transacao():
+            (versao_atual,) = self._conexao.execute("PRAGMA user_version").fetchone()
+            for versao, comandos in enumerate(MIGRACOES[versao_atual:], start=versao_atual + 1):
+                for comando in comandos:
+                    self._conexao.execute(comando)
+                self._conexao.execute(f"PRAGMA user_version = {versao}")
