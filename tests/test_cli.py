@@ -43,7 +43,7 @@ def test_erros_saem_com_codigo_um(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert executar(["importar", str(vazio), *opcoes]) == 1
     assert "Arquivo recusado: o arquivo está vazio" in capsys.readouterr().err
     assert executar(["importar", str(tmp_path / "ausente.csv"), *opcoes]) == 1
-    assert "Falha na importação" in capsys.readouterr().err
+    assert "Falha na execução" in capsys.readouterr().err
 
 
 def test_execucao_real_pela_linha_de_comando(tmp_path: Path) -> None:
@@ -54,3 +54,63 @@ def test_execucao_real_pela_linha_de_comando(tmp_path: Path) -> None:
         comando, capture_output=True, encoding="utf-8", env=os.environ, check=True
     )
     assert "Aceitos: 3\nRejeitados: 0" in execucao.stdout
+
+
+def test_conciliar_cobre_exato_aproximado_e_ambiguo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    banco = ["--banco", str(tmp_path / "demo.db")]
+    for origem in ("interno", "externo"):
+        arquivo = str(DADOS / f"casamento-{origem}s.csv")
+        assert executar(["importar", arquivo, "--origem", origem, *banco]) == 0
+    capsys.readouterr()
+
+    assert executar(["conciliar", *banco]) == 0
+    _, _, resumo = capsys.readouterr().out.split("\n", 2)
+    assert resumo == (
+        "Casamentos novos: 2\n"
+        "  referencia_exata: 1\n"
+        "  valor_data_identificador: 1\n"
+        "Registros pendentes: 7\n"
+        "  ambiguo: 3\n"
+        "  referencia_com_diferenca: 2\n"
+        "  sem_par: 2\n"
+        "Casamentos:\n"
+        "  FIC-INT-0101 = FIC-EXT-0101 [referencia_exata, confiança alta]\n"
+        "  FIC-INT-0102 = FIC-EXT-0102 [valor_data_identificador, confiança media]\n"
+        "Pendências:\n"
+        "  interno FIC-INT-0103: [ambiguo] candidatos: FIC-EXT-0103, FIC-EXT-0104\n"
+        "  interno FIC-INT-0105: [referencia_com_diferenca] candidatos: FIC-EXT-0105\n"
+        "  interno FIC-INT-0106: [sem_par]\n"
+        "  externo FIC-EXT-0103: [ambiguo] candidatos: FIC-INT-0103\n"
+        "  externo FIC-EXT-0104: [ambiguo] candidatos: FIC-INT-0103\n"
+        "  externo FIC-EXT-0105: [referencia_com_diferenca] candidatos: FIC-INT-0105\n"
+        "  externo FIC-EXT-0107: [sem_par]\n"
+    )
+
+    concorrente = tmp_path / "concorrente.csv"
+    concorrente.write_text(
+        "identificador,data,valor,referencia\nFIC-EXT-0999,2026-02-02,100.00,FIC-REF-3001\n",
+        encoding="utf-8",
+    )
+    assert executar(["importar", str(concorrente), "--origem", "externo", *banco]) == 0
+    assert executar(["conciliar", *banco]) == 0
+    saida = capsys.readouterr().out
+    assert "Casamentos novos: 0" in saida
+    assert "FIC-EXT-0999: [ambiguo] candidatos: FIC-INT-0101 (já casado com FIC-EXT-0101)" in saida
+
+
+def test_conciliar_banco_sem_registros(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    banco = tmp_path / "vazio.db"
+    banco.touch()
+    assert executar(["conciliar", "--banco", str(banco)]) == 0
+    assert capsys.readouterr().out.endswith("sem_par: 0\n")
+
+
+def test_conciliar_nao_cria_banco_inexistente(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    banco = tmp_path / "ausente.db"
+    assert executar(["conciliar", "--banco", str(banco)]) == 1
+    assert "banco não encontrado" in capsys.readouterr().err
+    assert not banco.exists()

@@ -3,6 +3,7 @@ from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Protocol
 
+from conciliacao.domain.casamento import Casamento, Conciliacao
 from conciliacao.domain.importacao import Importacao, Origem, Pagamento
 
 type Relogio = Callable[[], datetime]
@@ -19,3 +20,15 @@ class RepositorioDeImportacoes(Protocol):
     def buscar_pagamento(self, origem: Origem, identificador: str) -> Pagamento | None: ...
 
     def salvar(self, importacao: Importacao) -> None: ...
+
+
+class RepositorioDeConciliacoes(Protocol):
+    def transacao(self) -> AbstractContextManager[None]:
+        """Isola leitura e gravação: confirma tudo no fim ou desfaz tudo em caso de erro."""
+        ...
+
+    def listar_pagamentos(self, origem: Origem) -> list[Pagamento]: ...
+
+    def listar_casamentos(self) -> list[Casamento]: ...
+
+    def salvar_conciliacao(self, conciliacao: Conciliacao) -> None: ...
