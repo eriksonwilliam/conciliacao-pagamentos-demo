@@ -34,7 +34,10 @@ python -m venv .venv
 source .venv/bin/activate   # no Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
-python -m conciliacao importar dados-ficticios/pagamentos-com-erros.csv --origem interno
+python -m conciliacao importar dados-ficticios/casamento-internos.csv --origem interno
+python -m conciliacao importar dados-ficticios/casamento-externos.csv --origem externo
+python -m conciliacao conciliar
+
 pytest                      # falha se a cobertura ficar abaixo de 100%
 ```
 
@@ -51,6 +54,23 @@ O arquivo é um CSV em UTF-8, separado por vírgula, com o cabeçalho `identific
 - **Identificador já importado por outro arquivo da mesma origem:** rejeitado como `ja_importado` ou, se os dados mudaram, `conflito_com_importado`. O registro existente não é alterado.
 
 Cada registro aceito aponta para a importação e a linha de origem. A importação guarda nome do arquivo, SHA-256, origem, horário em UTC e totais.
+
+## Casamento
+
+O comando `conciliar` casa os registros internos e externos já importados, aplicando as regras nesta ordem:
+
+| Regra | Condição | Confiança |
+|---|---|---|
+| `referencia_exata` | Mesma referência, valor e data | alta |
+| `valor_data_identificador` | Mesmo valor, data e trecho do identificador após o último hífen, sem referência em comum | média |
+
+Não há tolerância de valor nem de data. Cada casamento guarda o par, a regra, a confiança e a execução que o produziu. O que não casa aparece no resumo como pendência:
+
+- **`ambiguo`:** há mais de um candidato em algum dos lados, ou o candidato já tem par. Ninguém é casado e os candidatos são listados.
+- **`referencia_com_diferenca`:** a referência existe dos dois lados, mas o valor ou a data não coincide. O registro não passa para a segunda regra.
+- **`sem_par`:** nenhum candidato.
+
+Um casamento feito não é alterado por importações posteriores. Por isso, o resultado pode depender da ordem das importações: um registro que chega depois e disputa com um par existente fica `ambiguo`. As pendências são recalculadas a cada execução e não são gravadas.
 
 ## Como acompanhar
 
