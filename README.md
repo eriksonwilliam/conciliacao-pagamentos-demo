@@ -75,7 +75,7 @@ Um casamento feito não é alterado por importações posteriores. Por isso, o r
 
 ## Divergências
 
-O comando `divergencias` classifica o que não conciliou e lista os casos por severidade e valor em aberto, com o arquivo e a linha de cada registro. Ele só lê os dados: nada é gravado nem apagado. Se ainda houver pares a casar, ele pede para executar `conciliar` antes.
+O comando `divergencias` classifica o que não conciliou e lista os casos por severidade, valor e idade, com o arquivo e a linha de cada registro. Ele só lê os dados: nada é gravado nem apagado. Se ainda houver pares a casar, ele pede para executar `conciliar` antes.
 
 Um caso pode reunir vários registros: um interno e um externo com valores diferentes são uma divergência só.
 
@@ -91,11 +91,36 @@ Um caso pode reunir vários registros: um interno e um externo com valores difer
 - **Valor e data diferentes juntos:** o caso recebe os dois tipos, e a causa vem do valor. Ele conta nos totais dos dois tipos, mas uma vez no total geral.
 - **Valor em aberto:** diferença entre a soma dos registros internos e a dos externos pendentes no caso. Diferença só de data fica com zero.
 - **Severidade:** `alta` a partir de 1000.00 em aberto, `media` a partir de 100.00 e `baixa` abaixo disso. `duplicado` e `ambiguo` são no mínimo `media`.
+- **Data incorreta:** em `data_divergente` com mais de 3 dias, a severidade e a ordem usam o maior valor entre os registros do caso, porque o valor em aberto seria quase zero. Os totais não mudam.
 - **Período:** mês da data mais antiga entre os registros internos do caso ou, se não houver, entre os externos.
 
 Linhas rejeitadas na importação não são divergências; elas continuam no resumo da importação.
 
 As faixas e causas são convenções desta demo, não regras de mercado.
+
+## Revisão manual
+
+A revisão é simulada. O comando `fila` mostra os casos em aberto na ordem de prioridade, cada um com um código e a idade, contada da data do registro pendente mais antigo.
+
+```bash
+python -m conciliacao fila
+python -m conciliacao casar --interno FIC-INT-0302 --externo FIC-EXT-0392 --autor FIC-ana --comentario "mesma operação, referência trocada"
+python -m conciliacao esperado CODIGO --autor FIC-ana --comentario "diferença prevista"
+python -m conciliacao manter CODIGO --autor FIC-ana --comentario "aguardando novo arquivo"
+python -m conciliacao desfazer 1 --autor FIC-ana --comentario "casado por engano"
+python -m conciliacao historico
+```
+
+O exemplo usa a massa `dados-ficticios/revisao-*.csv`, que precisa ser importada e conciliada antes.
+
+- **`casar`:** une um registro interno e um externo que estejam na fila, mesmo de casos ou valores diferentes. A diferença aceita fica registrada na decisão.
+- **`esperado`:** tira o caso da fila e o soma em um total separado.
+- **`manter`:** registra a análise. O caso continua na fila, com o último comentário visível.
+- **`desfazer`:** anula uma decisão e o seu efeito. A decisão original continua no histórico.
+
+Autor e comentário são obrigatórios, e o autor usa o prefixo `FIC-`. O banco recusa alterar ou apagar decisões.
+
+Uma decisão sobre um caso vale para o conjunto exato de registros analisado. Se o caso ganhar ou perder um registro, ele recebe outro código e volta à fila. Se o conjunto original se recompuser, a decisão volta a valer.
 
 ## Como acompanhar
 
