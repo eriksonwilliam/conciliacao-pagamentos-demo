@@ -37,6 +37,7 @@ pip install -e ".[dev]"
 python -m conciliacao importar dados-ficticios/casamento-internos.csv --origem interno
 python -m conciliacao importar dados-ficticios/casamento-externos.csv --origem externo
 python -m conciliacao conciliar
+python -m conciliacao divergencias
 
 pytest                      # falha se a cobertura ficar abaixo de 100%
 ```
@@ -71,6 +72,30 @@ Não há tolerância de valor nem de data. Cada casamento guarda o par, a regra,
 - **`sem_par`:** nenhum candidato.
 
 Um casamento feito não é alterado por importações posteriores. Por isso, o resultado pode depender da ordem das importações: um registro que chega depois e disputa com um par existente fica `ambiguo`. As pendências são recalculadas a cada execução e não são gravadas.
+
+## Divergências
+
+O comando `divergencias` classifica o que não conciliou e lista os casos por severidade e valor em aberto, com o arquivo e a linha de cada registro. Ele só lê os dados: nada é gravado nem apagado. Se ainda houver pares a casar, ele pede para executar `conciliar` antes.
+
+Um caso pode reunir vários registros: um interno e um externo com valores diferentes são uma divergência só.
+
+| Tipo | Quando | Causa provável |
+|---|---|---|
+| `ausente_interno`, `ausente_externo` | O registro só existe do outro lado | `registro_nao_recebido` |
+| `valor_divergente` | Mesma referência, valor diferente | `arredondamento` até 1.00; `valor_alterado` acima disso |
+| `data_divergente` | Mesma referência, data diferente | `defasagem_de_data` até 3 dias; `data_incorreta` acima disso |
+| `duplicado` | Mesma referência, valor e data repetidos no mesmo lado | `envio_repetido` |
+| `ambiguo` | Registros distintos disputam o mesmo par | `identificacao_insuficiente` |
+
+- **Prioridade entre tipos:** `duplicado` prevalece sobre `ambiguo`, e os dois prevalecem sobre os demais.
+- **Valor e data diferentes juntos:** o caso recebe os dois tipos, e a causa vem do valor. Ele conta nos totais dos dois tipos, mas uma vez no total geral.
+- **Valor em aberto:** diferença entre a soma dos registros internos e a dos externos pendentes no caso. Diferença só de data fica com zero.
+- **Severidade:** `alta` a partir de 1000.00 em aberto, `media` a partir de 100.00 e `baixa` abaixo disso. `duplicado` e `ambiguo` são no mínimo `media`.
+- **Período:** mês da data mais antiga entre os registros internos do caso ou, se não houver, entre os externos.
+
+Linhas rejeitadas na importação não são divergências; elas continuam no resumo da importação.
+
+As faixas e causas são convenções desta demo, não regras de mercado.
 
 ## Como acompanhar
 
