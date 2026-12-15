@@ -58,6 +58,15 @@ class Registro:
 
 
 @dataclass(frozen=True)
+class Procedencia:
+    """De onde veio um registro aceito."""
+
+    importacao_id: str
+    nome_arquivo: str
+    linha: int
+
+
+@dataclass(frozen=True)
 class LinhaRejeitada:
     linha: int
     conteudo: str

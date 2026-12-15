@@ -114,3 +114,44 @@ def test_conciliar_nao_cria_banco_inexistente(
     assert executar(["conciliar", "--banco", str(banco)]) == 1
     assert "banco não encontrado" in capsys.readouterr().err
     assert not banco.exists()
+
+
+def test_divergencias_mostra_totais_grupos_e_procedencia(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arquivo_do_banco = tmp_path / "demo.db"
+    banco = ["--banco", str(arquivo_do_banco)]
+    for origem in ("interno", "externo"):
+        arquivo = str(DADOS / f"divergencias-{origem}s.csv")
+        assert executar(["importar", arquivo, "--origem", origem, *banco]) == 0
+
+    assert executar(["divergencias", *banco]) == 1
+    assert "execute o comando conciliar antes" in capsys.readouterr().err
+
+    assert executar(["conciliar", *banco]) == 0
+    capsys.readouterr()
+    antes = arquivo_do_banco.read_bytes()
+    assert executar(["divergencias", *banco]) == 0
+    saida = capsys.readouterr().out
+    assert arquivo_do_banco.read_bytes() == antes
+
+    assert saida.startswith(
+        "Registros: 20\n  conciliados: 2\n  em divergência: 18\n"
+        "Divergências: 9 (1482.80 em aberto)\nPor tipo:\n"
+    )
+    assert "  duplicado: 1 (80.00 em aberto)\n" in saida
+    assert "  2026-03 valor_alterado: 1 (120.00 em aberto)\n" in saida
+    assert (
+        "  [baixa] valor_divergente + data_divergente: 10.00 em aberto, 2026-04, valor_alterado\n"
+        "    interno FIC-INT-0207 2026-04-03 200.00 FIC-REF-4007"
+        " (pendente; divergencias-internos.csv, linha 8, importação "
+    ) in saida
+
+
+def test_divergencias_em_banco_sem_registros(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    banco = tmp_path / "vazio.db"
+    banco.touch()
+    assert executar(["divergencias", "--banco", str(banco)]) == 0
+    assert capsys.readouterr().out.endswith("  ambiguo: 0 (0.00 em aberto)\n")

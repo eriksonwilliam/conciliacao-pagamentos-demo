@@ -112,7 +112,7 @@ def casar(
         _filtrar(
             lados,
             lambda origem, pagamento: (
-                _identificador_parcial(pagamento) != ""
+                identificador_parcial(pagamento) != ""
                 and (
                     pagamento.referencia not in referencias_comuns
                     or (origem, pagamento.identificador) in pares
@@ -122,7 +122,7 @@ def casar(
         lambda pagamento: (
             pagamento.valor_centavos,
             pagamento.data,
-            _identificador_parcial(pagamento),
+            identificador_parcial(pagamento),
         ),
         pares,
     )
@@ -228,7 +228,7 @@ def _filtrar(lados: _Lados, condicao: Callable[[Origem, Pagamento], bool]) -> _L
     }
 
 
-def _identificador_parcial(pagamento: Pagamento) -> str:
+def identificador_parcial(pagamento: Pagamento) -> str:
     return pagamento.identificador.rpartition("-")[2]
 
 

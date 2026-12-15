@@ -11,6 +11,7 @@ from conciliacao.domain.importacao import (
     Motivo,
     Origem,
     Pagamento,
+    Procedencia,
     Registro,
 )
 
@@ -200,6 +201,16 @@ class RepositorioSqlite:
             "SELECT identificador_interno, identificador_externo, regra FROM casamentos"
         )
         return [Casamento(interno, externo, Regra(regra)) for interno, externo, regra in linhas]
+
+    def listar_procedencias(self) -> dict[tuple[Origem, str], Procedencia]:
+        linhas = self._conexao.execute(
+            "SELECT registros.origem, identificador, importacao_id, nome_arquivo, linha"
+            " FROM registros JOIN importacoes ON importacoes.id = importacao_id"
+        )
+        return {
+            (Origem(origem), identificador): Procedencia(importacao_id, nome_arquivo, linha)
+            for origem, identificador, importacao_id, nome_arquivo, linha in linhas
+        }
 
     def salvar_conciliacao(self, conciliacao: Conciliacao) -> None:
         self._conexao.execute(

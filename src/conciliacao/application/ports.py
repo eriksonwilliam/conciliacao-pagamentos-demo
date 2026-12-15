@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Protocol
 
 from conciliacao.domain.casamento import Casamento, Conciliacao
-from conciliacao.domain.importacao import Importacao, Origem, Pagamento
+from conciliacao.domain.importacao import Importacao, Origem, Pagamento, Procedencia
 
 type Relogio = Callable[[], datetime]
 type GeradorDeId = Callable[[], str]
@@ -32,3 +32,15 @@ class RepositorioDeConciliacoes(Protocol):
     def listar_casamentos(self) -> list[Casamento]: ...
 
     def salvar_conciliacao(self, conciliacao: Conciliacao) -> None: ...
+
+
+class ConsultaDeRegistros(Protocol):
+    def transacao(self) -> AbstractContextManager[None]:
+        """Garante que todas as leituras vejam o mesmo estado."""
+        ...
+
+    def listar_pagamentos(self, origem: Origem) -> list[Pagamento]: ...
+
+    def listar_casamentos(self) -> list[Casamento]: ...
+
+    def listar_procedencias(self) -> dict[tuple[Origem, str], Procedencia]: ...
