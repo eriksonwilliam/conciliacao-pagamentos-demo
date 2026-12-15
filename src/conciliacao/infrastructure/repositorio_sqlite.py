@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 
+from conciliacao.domain.casamento import Casamento, Conciliacao, Regra
 from conciliacao.domain.importacao import (
     CodigoMotivo,
     Importacao,
@@ -61,6 +62,31 @@ MIGRACOES: tuple[tuple[str, ...], ...] = (
             PRIMARY KEY (importacao_id, linha, ordem),
             FOREIGN KEY (importacao_id, linha)
                 REFERENCES linhas_rejeitadas (importacao_id, linha)
+        )
+        """,
+    ),
+    (
+        """
+        CREATE TABLE conciliacoes (
+            id TEXT PRIMARY KEY,
+            executada_em TEXT NOT NULL
+        )
+        """,
+        # As colunas de origem são fixas para que as chaves estrangeiras garantam
+        # que cada lado existe. Os UNIQUE impedem um registro de ter dois pares.
+        """
+        CREATE TABLE casamentos (
+            conciliacao_id TEXT NOT NULL REFERENCES conciliacoes (id),
+            origem_interna TEXT NOT NULL DEFAULT 'interno' CHECK (origem_interna = 'interno'),
+            identificador_interno TEXT NOT NULL UNIQUE,
+            origem_externa TEXT NOT NULL DEFAULT 'externo' CHECK (origem_externa = 'externo'),
+            identificador_externo TEXT NOT NULL UNIQUE,
+            regra TEXT NOT NULL,
+            confianca TEXT NOT NULL,
+            FOREIGN KEY (origem_interna, identificador_interno)
+                REFERENCES registros (origem, identificador),
+            FOREIGN KEY (origem_externa, identificador_externo)
+                REFERENCES registros (origem, identificador)
         )
         """,
     ),
@@ -155,6 +181,37 @@ class RepositorioSqlite:
                 (importacao.id, item.linha, ordem, motivo.codigo, motivo.mensagem)
                 for item in importacao.rejeitadas
                 for ordem, motivo in enumerate(item.motivos)
+            ],
+        )
+
+    def listar_pagamentos(self, origem: Origem) -> list[Pagamento]:
+        linhas = self._conexao.execute(
+            "SELECT identificador, data, valor_centavos, referencia FROM registros"
+            " WHERE origem = ?",
+            (origem,),
+        )
+        return [
+            Pagamento(identificador, date.fromisoformat(data), valor_centavos, referencia)
+            for identificador, data, valor_centavos, referencia in linhas
+        ]
+
+    def listar_casamentos(self) -> list[Casamento]:
+        linhas = self._conexao.execute(
+            "SELECT identificador_interno, identificador_externo, regra FROM casamentos"
+        )
+        return [Casamento(interno, externo, Regra(regra)) for interno, externo, regra in linhas]
+
+    def salvar_conciliacao(self, conciliacao: Conciliacao) -> None:
+        self._conexao.execute(
+            "INSERT INTO conciliacoes VALUES (?, ?)",
+            (conciliacao.id, conciliacao.executada_em.isoformat()),
+        )
+        self._conexao.executemany(
+            "INSERT INTO casamentos (conciliacao_id, identificador_interno,"
+            " identificador_externo, regra, confianca) VALUES (?, ?, ?, ?, ?)",
+            [
+                (conciliacao.id, item.interno, item.externo, item.regra, item.confianca)
+                for item in conciliacao.casamentos
             ],
         )
 
