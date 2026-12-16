@@ -145,7 +145,11 @@ def test_migracao_da_versao_dois_preserva_casamentos(
         importar = ImportarArquivo(antigo, lambda: INSTANTE, count(1).__next__)
         importar.executar("internos.csv", arquivo(*INTERNOS), Origem.INTERNO)
         importar.executar("externos.csv", arquivo(*EXTERNOS), Origem.EXTERNO)
-        ConciliarRegistros(antigo, lambda: INSTANTE, lambda: "antiga").executar()
+        casamentos = (
+            Casamento("FIC-INT-1", "FIC-EXT-1", Regra.REFERENCIA_EXATA),
+            Casamento("FIC-INT-2", "FIC-EXT-2", Regra.VALOR_DATA_IDENTIFICADOR),
+        )
+        antigo.salvar_conciliacao(Conciliacao("antiga", INSTANTE, casamentos, ()))
     antes = casamentos_gravados(conexao)
     assert len(antes) == 2
 

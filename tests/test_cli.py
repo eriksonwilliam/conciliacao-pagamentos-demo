@@ -76,6 +76,7 @@ def test_conciliar_cobre_exato_aproximado_e_ambiguo(
         "  ambiguo: 3\n"
         "  referencia_com_diferenca: 2\n"
         "  sem_par: 2\n"
+        "Registros esperados: 0\n"
         "Casamentos:\n"
         "  FIC-INT-0101 = FIC-EXT-0101 [referencia_exata, confiança alta]\n"
         "  FIC-INT-0102 = FIC-EXT-0102 [valor_data_identificador, confiança media]\n"
@@ -105,7 +106,7 @@ def test_conciliar_banco_sem_registros(tmp_path: Path, capsys: pytest.CaptureFix
     banco = tmp_path / "vazio.db"
     banco.touch()
     assert executar(["conciliar", "--banco", str(banco)]) == 0
-    assert capsys.readouterr().out.endswith("sem_par: 0\n")
+    assert capsys.readouterr().out.endswith("sem_par: 0\nRegistros esperados: 0\n")
 
 
 def test_conciliar_nao_cria_banco_inexistente(
@@ -212,3 +213,42 @@ def test_revisao_completa_pela_linha_de_comando(
     assert "autor deve ser fictício" in rodar(
         "manter", codigos[0], "--autor", "ana", "--comentario", "x", codigo=1
     )
+
+
+def test_conciliar_separa_esperados_dos_pendentes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    banco = ["--banco", str(tmp_path / "demo.db")]
+    assinatura = ["--autor", "FIC-ana", "--comentario", "conferido"]
+
+    def rodar(*argumentos: str) -> str:
+        assert executar([*argumentos, *banco]) == 0
+        return capsys.readouterr().out
+
+    for origem in ("interno", "externo"):
+        rodar("importar", str(DADOS / f"revisao-{origem}s.csv"), "--origem", origem)
+    assert "Registros pendentes: 6\n" in rodar("conciliar")
+    *_, codigo = re.findall(r"^Caso (\w+)", rodar("fila"), re.MULTILINE)
+
+    rodar("esperado", codigo, *assinatura)
+    saida = rodar("conciliar")
+    assert "Registros pendentes: 4\n" in saida
+    assert "  referencia_com_diferenca: 2\n" in saida
+    assert "Registros esperados: 2\n" in saida
+    assert "0303" not in saida
+
+    rodar("desfazer", "1", *assinatura)
+    saida = rodar("conciliar")
+    assert "Registros pendentes: 6\n" in saida
+    assert "Registros esperados: 0\n" in saida
+
+    rodar("esperado", codigo, *assinatura)
+    novo = tmp_path / "novo.csv"
+    novo.write_text(
+        "identificador,data,valor,referencia\nFIC-EXT-0399,2026-05-06,35.60,FIC-REF-5003\n",
+        encoding="utf-8",
+    )
+    rodar("importar", str(novo), "--origem", "externo")
+    saida = rodar("conciliar")
+    assert "Registros pendentes: 7\n" in saida
+    assert "Registros esperados: 0\n" in saida

@@ -158,6 +158,7 @@ def formatar_conciliacao(conciliacao: Conciliacao) -> str:
         f"  {motivo}: {quantidade}"
         for motivo, quantidade in conciliacao.pendencias_por_motivo.items()
     ]
+    partes.append(f"Registros esperados: {conciliacao.total_esperados}")
     if conciliacao.casamentos:
         partes.append("Casamentos:")
         partes += [

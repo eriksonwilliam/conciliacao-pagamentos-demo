@@ -71,7 +71,7 @@ Não há tolerância de valor nem de data. Cada casamento guarda o par, a regra,
 - **`referencia_com_diferenca`:** a referência existe dos dois lados, mas o valor ou a data não coincide. O registro não passa para a segunda regra.
 - **`sem_par`:** nenhum candidato.
 
-Um casamento feito não é alterado por importações posteriores. Por isso, o resultado pode depender da ordem das importações: um registro que chega depois e disputa com um par existente fica `ambiguo`. As pendências são recalculadas a cada execução e não são gravadas.
+Um casamento feito não é alterado por importações posteriores. Por isso, o resultado pode depender da ordem das importações: um registro que chega depois e disputa com um par existente fica `ambiguo`. As pendências são recalculadas a cada execução e não são gravadas. Registros de casos marcados como esperados na revisão são contados à parte.
 
 ## Divergências
 
