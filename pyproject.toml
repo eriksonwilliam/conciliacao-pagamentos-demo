@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "conciliacao-pagamentos-demo"
-version = "0.0.0"
+version = "1.0.0"
 description = "Demo educacional de conciliação de pagamentos com dados fictícios"
 readme = "README.md"
 requires-python = ">=3.12"
