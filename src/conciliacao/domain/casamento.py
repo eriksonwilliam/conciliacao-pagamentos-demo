@@ -68,6 +68,7 @@ class Conciliacao:
     executada_em: datetime
     casamentos: tuple[Casamento, ...]
     pendencias: tuple[Pendencia, ...]
+    total_esperados: int = 0
 
     @property
     def casamentos_por_regra(self) -> dict[Regra, int]:

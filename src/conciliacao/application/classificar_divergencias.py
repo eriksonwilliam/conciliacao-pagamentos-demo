@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 
 from conciliacao.application.ports import ConsultaDeRegistros
-from conciliacao.domain.casamento import casar
+from conciliacao.domain.casamento import Casamento, casar
 from conciliacao.domain.divergencia import Divergencia, classificar
-from conciliacao.domain.importacao import Origem, Procedencia
+from conciliacao.domain.importacao import Origem, Pagamento, Procedencia
 from conciliacao.domain.revisao import Decisao, separar_esperadas
 
 
@@ -15,11 +15,16 @@ class ConciliacaoDesatualizada(Exception):
 class RelacaoDeDivergencias:
     """As divergências em aberto formam a fila; as esperadas já saíram dela."""
 
-    total_conciliados: int
+    registros: dict[Origem, list[Pagamento]]
+    casamentos: list[Casamento]
     divergencias: tuple[Divergencia, ...]
     esperadas: tuple[Divergencia, ...]
     historico: list[Decisao]
     procedencias: dict[tuple[Origem, str], Procedencia]
+
+    @property
+    def total_conciliados(self) -> int:
+        return 2 * len(self.casamentos)
 
     @property
     def total_em_divergencia(self) -> int:
@@ -57,7 +62,8 @@ def levantar_divergencias(consulta: ConsultaDeRegistros) -> RelacaoDeDivergencia
         classificar(internos, externos, casamentos, pendencias), historico
     )
     return RelacaoDeDivergencias(
-        total_conciliados=2 * len(casamentos),
+        registros={Origem.INTERNO: internos, Origem.EXTERNO: externos},
+        casamentos=casamentos,
         divergencias=fila,
         esperadas=esperadas,
         historico=historico,
