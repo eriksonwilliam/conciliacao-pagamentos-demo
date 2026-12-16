@@ -153,6 +153,10 @@ Há um exemplo em [`exemplos/relatorio`](exemplos/relatorio), gerado com as mass
 
 Linhas rejeitadas na importação não entram no relatório.
 
+## Notas técnicas
+
+Os textos em [`docs/posts`](docs/posts/README.md) explicam as decisões do projeto: regras de casamento, classificação de divergências e revisão com histórico reversível.
+
 ## Como acompanhar
 
 As issues organizam o trabalho por tema, com objetivo, escopo, fora de escopo e critérios de aceite.
