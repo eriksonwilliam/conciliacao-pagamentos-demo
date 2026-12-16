@@ -122,6 +122,36 @@ Autor e comentário são obrigatórios, e o autor usa o prefixo `FIC-`. O banco 
 
 Uma decisão sobre um caso vale para o conjunto exato de registros analisado. Se o caso ganhar ou perder um registro, ele recebe outro código e volta à fila. Se o conjunto original se recompuser, a decisão volta a valer.
 
+## Relatório
+
+O comando `relatorio` resume a conciliação por mês e no total. Ele só lê os dados e, se ainda houver pares a casar, pede para executar `conciliar` antes.
+
+```bash
+python -m conciliacao relatorio
+python -m conciliacao relatorio --periodo 2026-04 --tipo valor_divergente
+python -m conciliacao relatorio --exportar saida/relatorio
+```
+
+Cada registro importado entra em exatamente um grupo, e a soma dos grupos é igual ao total de importados:
+
+| Grupo | O que conta |
+|---|---|
+| Conciliados automaticamente | Casados pelas regras do comando `conciliar` |
+| Conciliados manualmente | Casados na revisão |
+| Divergentes | Na fila, ainda sem análise |
+| Em revisão | Na fila, com uma decisão `manter` em vigor |
+| Esperados | Fora da fila por decisão |
+
+- **Período:** cada registro conta no mês da própria data. O caso e o seu valor contam só no mês do caso, definido em [Divergências](#divergências). Por isso, um mês pode ter registros divergentes cujo caso aparece em outro.
+- **Taxa de conciliação automática:** registros casados automaticamente divididos por todos os importados do período. É truncada em duas casas, para só mostrar 100% quando tudo casou.
+- **Valor pendente:** soma do valor em aberto dos casos divergentes e em revisão, sem os esperados.
+- **Filtro por tipo:** restringe só os casos e o valor pendente. Os demais totais continuam os do período.
+- **Exportação:** grava `resumo.csv` e `pendencias.csv` na pasta indicada, sem sobrescrever arquivos existentes. Em `pendencias.csv` há uma linha por registro, então `valor_em_aberto_do_caso` se repete e não deve ser somado diretamente.
+
+Há um exemplo em [`exemplos/relatorio`](exemplos/relatorio), gerado com as massas `divergencias-*.csv` e `revisao-*.csv` e três decisões: um casamento manual, uma análise e um caso esperado.
+
+Linhas rejeitadas na importação não entram no relatório.
+
 ## Como acompanhar
 
 As issues organizam o trabalho por tema, com objetivo, escopo, fora de escopo e critérios de aceite.
