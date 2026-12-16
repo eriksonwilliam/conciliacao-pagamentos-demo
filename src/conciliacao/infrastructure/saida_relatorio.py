@@ -10,6 +10,8 @@ from conciliacao.domain.relatorio import Relatorio, Resumo, Situacao
 ARQUIVO_RESUMO = "resumo.csv"
 ARQUIVO_PENDENCIAS = "pendencias.csv"
 
+_INICIOS_DE_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+
 
 def formatar_centavos(centavos: int) -> str:
     return f"{centavos // 100}.{centavos % 100:02d}"
@@ -55,7 +57,15 @@ def exportar_relatorio(emitido: RelatorioEmitido, pasta: Path) -> None:
     tabelas = (_tabela_do_resumo(emitido.relatorio), _tabela_de_pendencias(emitido))
     for destino, tabela in zip(destinos, tabelas, strict=True):
         with destino.open("x", encoding="utf-8", newline="") as arquivo:
-            csv.writer(arquivo, lineterminator="\n").writerows(tabela)
+            escritor = csv.writer(arquivo, lineterminator="\n")
+            escritor.writerows([_neutralizar(celula) for celula in linha] for linha in tabela)
+
+
+def _neutralizar(celula: object) -> object:
+    """Impede que um programa de planilhas execute um texto importado como fórmula."""
+    if isinstance(celula, str) and celula.startswith(_INICIOS_DE_FORMULA):
+        return f"'{celula}"
+    return celula
 
 
 def _tabela_do_resumo(relatorio: Relatorio) -> list[list[object]]:

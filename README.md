@@ -147,6 +147,7 @@ Cada registro importado entra em exatamente um grupo, e a soma dos grupos é igu
 - **Valor pendente:** soma do valor em aberto dos casos divergentes e em revisão, sem os esperados.
 - **Filtro por tipo:** restringe só os casos e o valor pendente. Os demais totais continuam os do período.
 - **Exportação:** grava `resumo.csv` e `pendencias.csv` na pasta indicada, sem sobrescrever arquivos existentes. Em `pendencias.csv` há uma linha por registro, então `valor_em_aberto_do_caso` se repete e não deve ser somado diretamente.
+- **Proteção contra fórmulas:** nos dois arquivos, texto iniciado por `=`, `+`, `-`, `@`, tabulação ou retorno de carro recebe um apóstrofo na frente, para que um programa de planilhas não o execute. Quem ler o CSV por código deve considerar esse apóstrofo.
 
 Há um exemplo em [`exemplos/relatorio`](exemplos/relatorio), gerado com as massas `divergencias-*.csv` e `revisao-*.csv` e três decisões: um casamento manual, uma análise e um caso esperado.
 
