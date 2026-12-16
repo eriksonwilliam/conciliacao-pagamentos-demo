@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # O teste dos links das notas técnicas consulta um commit antigo.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Instalação
+        run: python -m pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Formatação
+        run: ruff format --check .
+
+      - name: Tipos
+        run: mypy
+
+      - name: Testes com cobertura de 100%
+        run: pytest
+
+      - name: Construção do pacote
+        run: python -m build --wheel
+
+      - name: Instalação do pacote em ambiente limpo
+        run: |
+          python -m venv "$RUNNER_TEMP/pacote"
+          "$RUNNER_TEMP/pacote/bin/python" -m pip install dist/*.whl
+
+      - name: Licença do pacote
+        run: |
+          "$RUNNER_TEMP/pacote/bin/python" - <<'PYTHON'
+          from importlib.metadata import distribution
+
+          pacote = distribution("conciliacao-pagamentos-demo")
+          licenca = pacote.metadata["License-Expression"]
+          if licenca != "MIT":
+              raise SystemExit(f"licença inesperada nos metadados: {licenca}")
+          if not (pacote.read_text("licenses/LICENSE") or "").startswith("MIT License"):
+              raise SystemExit("o pacote não inclui o arquivo LICENSE da MIT")
+          PYTHON
+
+      - name: Caminho principal
+        run: bash tests/caminho-principal/verificar.sh "$RUNNER_TEMP/pacote/bin/python"

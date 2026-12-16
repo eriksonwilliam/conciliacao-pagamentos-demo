@@ -27,7 +27,7 @@ Todos os pagamentos, empresas, documentos, valores e arquivos usados neste repos
 
 ## Como executar
 
-Requer Python 3.12 ou superior. A aplicação usa só a biblioteca padrão; `pytest` e `pytest-cov` entram apenas no desenvolvimento.
+Requer Python 3.12 ou superior. A aplicação usa só a biblioteca padrão; as ferramentas do extra `dev` entram apenas no desenvolvimento.
 
 ```bash
 python -m venv .venv
@@ -43,6 +43,22 @@ pytest                      # falha se a cobertura ficar abaixo de 100%
 ```
 
 Os dados são gravados em um arquivo SQLite (`conciliacao.db`, ou o caminho passado em `--banco`).
+
+## Verificação contínua
+
+A cada pull request e a cada push na `main`, a CI roda em Linux, com Python 3.12 e 3.14, as mesmas etapas que podem ser executadas localmente:
+
+```bash
+ruff check .
+ruff format --check .
+mypy
+pytest
+python -m build --wheel
+```
+
+Depois, ela instala o pacote construído em um ambiente limpo e executa [`tests/caminho-principal/verificar.sh`](tests/caminho-principal/verificar.sh): importa as massas fictícias, concilia, lista as divergências e compara o relatório com o resultado esperado.
+
+O teste dos links das notas técnicas consulta o histórico do git. Por isso, os testes precisam de um `git clone` completo.
 
 ## Importação
 
