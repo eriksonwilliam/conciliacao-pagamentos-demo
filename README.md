@@ -160,3 +160,7 @@ Os textos em [`docs/posts`](docs/posts/README.md) explicam as decisões do proje
 ## Como acompanhar
 
 As issues organizam o trabalho por tema, com objetivo, escopo, fora de escopo e critérios de aceite.
+
+## Licença
+
+Distribuído sob a [licença MIT](LICENSE).
