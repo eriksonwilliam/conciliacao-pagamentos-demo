@@ -1,4 +1,5 @@
 import argparse
+import re
 import sqlite3
 import sys
 import uuid
@@ -13,12 +14,14 @@ from conciliacao.application.classificar_divergencias import (
     RelacaoDeDivergencias,
 )
 from conciliacao.application.conciliar_registros import ConciliarRegistros
+from conciliacao.application.emitir_relatorio import EmitirRelatorio
 from conciliacao.application.importar_arquivo import ImportarArquivo, ResultadoImportacao
 from conciliacao.application.revisar_divergencias import RevisarDivergencias
 from conciliacao.domain.casamento import Conciliacao, Pendencia
 from conciliacao.domain.divergencia import (
     Divergencia,
     Participante,
+    TipoDivergencia,
     Total,
     agrupar_por_periodo_e_causa,
     totalizar,
@@ -33,6 +36,11 @@ from conciliacao.domain.revisao import (
     ultima_analise,
 )
 from conciliacao.infrastructure.repositorio_sqlite import RepositorioSqlite
+from conciliacao.infrastructure.saida_relatorio import (
+    exportar_relatorio,
+    formatar_centavos,
+    formatar_relatorio,
+)
 
 
 def executar(argumentos: Sequence[str] | None = None) -> int:
@@ -99,6 +107,22 @@ def _mostrar_historico(opcoes: argparse.Namespace) -> str:
     with closing(_abrir_banco_existente(opcoes.banco)) as conexao:
         historico = RevisarDivergencias(RepositorioSqlite(conexao), _agora).historico()
     return formatar_historico(historico)
+
+
+def _emitir_relatorio(opcoes: argparse.Namespace) -> str:
+    with closing(_abrir_banco_existente(opcoes.banco)) as conexao:
+        emitido = EmitirRelatorio(RepositorioSqlite(conexao)).executar(opcoes.periodo, opcoes.tipo)
+    texto = formatar_relatorio(emitido.relatorio, opcoes.tipo)
+    if opcoes.exportar is None:
+        return texto
+    exportar_relatorio(emitido, opcoes.exportar)
+    return f"{texto}\nExportado para: {opcoes.exportar}"
+
+
+def _ler_periodo(texto: str) -> str:
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", texto):
+        raise argparse.ArgumentTypeError(f"período fora do formato AAAA-MM: {texto!r}")
+    return texto
 
 
 def _abrir_banco_existente(banco: Path) -> sqlite3.Connection:
@@ -248,7 +272,7 @@ def _formatar_decisao(decisao: Decisao) -> str:
         f" {decisao.decidida_em.isoformat()}\n"
         f"    comentário: {decisao.assinatura.comentario}\n"
         f"    registros: {', '.join(' '.join(item) for item in registros)}\n"
-        f"    valor em aberto: {_formatar_centavos(decisao.valor_em_aberto_centavos)}"
+        f"    valor em aberto: {formatar_centavos(decisao.valor_em_aberto_centavos)}"
     )
 
 
@@ -258,18 +282,18 @@ def _formatar_divergencia(divergencia: Divergencia, relacao: RelacaoDeDivergenci
         procedencia = relacao.procedencias[participante.origem, pagamento.identificador]
         return (
             f"    {participante.origem} {pagamento.identificador} {pagamento.data.isoformat()}"
-            f" {_formatar_centavos(pagamento.valor_centavos)} {pagamento.referencia}"
+            f" {formatar_centavos(pagamento.valor_centavos)} {pagamento.referencia}"
             f" ({situacao}; {procedencia.nome_arquivo}, linha {procedencia.linha},"
             f" importação {procedencia.importacao_id})"
         )
 
     prioridade = ""
     if divergencia.valor_de_prioridade_centavos != divergencia.valor_em_aberto_centavos:
-        valor = _formatar_centavos(divergencia.valor_de_prioridade_centavos)
+        valor = formatar_centavos(divergencia.valor_de_prioridade_centavos)
         prioridade = f" (priorizado pelo valor envolvido, {valor})"
     return [
         f"  [{divergencia.severidade}] {' + '.join(divergencia.tipos)}:"
-        f" {_formatar_centavos(divergencia.valor_em_aberto_centavos)} em aberto{prioridade},"
+        f" {formatar_centavos(divergencia.valor_em_aberto_centavos)} em aberto{prioridade},"
         f" {divergencia.periodo}, {divergencia.causa}",
         *(formatar(item, "pendente") for item in divergencia.pendentes),
         *(formatar(item, "já casado") for item in divergencia.relacionados),
@@ -277,11 +301,7 @@ def _formatar_divergencia(divergencia: Divergencia, relacao: RelacaoDeDivergenci
 
 
 def _formatar_total(total: Total) -> str:
-    return f"{total.quantidade} ({_formatar_centavos(total.valor_em_aberto_centavos)} em aberto)"
-
-
-def _formatar_centavos(centavos: int) -> str:
-    return f"{centavos // 100}.{centavos % 100:02d}"
+    return f"{total.quantidade} ({formatar_centavos(total.valor_em_aberto_centavos)} em aberto)"
 
 
 def _criar_analisador() -> argparse.ArgumentParser:
@@ -299,6 +319,12 @@ def _criar_analisador() -> argparse.ArgumentParser:
     fila.set_defaults(comando=_mostrar_fila)
     historico = comandos.add_parser("historico", help="mostra todas as decisões")
     historico.set_defaults(comando=_mostrar_historico)
+
+    relatorio = comandos.add_parser("relatorio", help="resume a conciliação por período")
+    relatorio.set_defaults(comando=_emitir_relatorio)
+    relatorio.add_argument("--periodo", type=_ler_periodo, metavar="AAAA-MM")
+    relatorio.add_argument("--tipo", type=TipoDivergencia, choices=list(TipoDivergencia))
+    relatorio.add_argument("--exportar", type=Path, metavar="PASTA")
 
     casar = comandos.add_parser(Acao.CASAR, help="casa manualmente dois registros pendentes")
     casar.add_argument("--interno", required=True)
@@ -320,6 +346,7 @@ def _criar_analisador() -> argparse.ArgumentParser:
         comando.add_argument("--comentario", required=True)
         comando.set_defaults(comando=_decidir, acao=acao)
 
-    for comando in (importar, conciliar, divergencias, fila, historico, *decisoes.values()):
+    consultas = (divergencias, fila, historico, relatorio)
+    for comando in (importar, conciliar, *consultas, *decisoes.values()):
         comando.add_argument("--banco", type=Path, default=Path("conciliacao.db"))
     return analisador
