@@ -12,16 +12,22 @@ from conciliacao.domain.importacao import Origem, Pagamento
 class Regra(StrEnum):
     REFERENCIA_EXATA = "referencia_exata"
     VALOR_DATA_IDENTIFICADOR = "valor_data_identificador"
+    MANUAL = "manual"
+
+
+REGRAS_AUTOMATICAS = (Regra.REFERENCIA_EXATA, Regra.VALOR_DATA_IDENTIFICADOR)
 
 
 class Confianca(StrEnum):
     ALTA = "alta"
     MEDIA = "media"
+    MANUAL = "manual"
 
 
 CONFIANCA_POR_REGRA = {
     Regra.REFERENCIA_EXATA: Confianca.ALTA,
     Regra.VALOR_DATA_IDENTIFICADOR: Confianca.MEDIA,
+    Regra.MANUAL: Confianca.MANUAL,
 }
 
 
@@ -66,7 +72,7 @@ class Conciliacao:
     @property
     def casamentos_por_regra(self) -> dict[Regra, int]:
         contagem = Counter(casamento.regra for casamento in self.casamentos)
-        return {regra: contagem[regra] for regra in Regra}
+        return {regra: contagem[regra] for regra in REGRAS_AUTOMATICAS}
 
     @property
     def pendencias_por_motivo(self) -> dict[MotivoPendencia, int]:

@@ -1,5 +1,7 @@
 """Classificação e priorização do que não conciliou automaticamente."""
 
+import hashlib
+import json
 from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -62,9 +64,20 @@ class Divergencia:
     causa: CausaProvavel
     severidade: Severidade
     valor_em_aberto_centavos: int
+    valor_de_prioridade_centavos: int
     periodo: str
     pendentes: tuple[Participante, ...]
     relacionados: tuple[Participante, ...]
+
+    @property
+    def codigo(self) -> str:
+        """Identifica o caso pelos registros pendentes: muda se um deles entrar ou sair."""
+        chaves = [(item.origem, item.pagamento.identificador) for item in self.pendentes]
+        return hashlib.sha256(json.dumps(chaves).encode()).hexdigest()[:10]
+
+    @property
+    def pendente_desde(self) -> date:
+        return min(item.pagamento.data for item in self.pendentes)
 
 
 @dataclass(frozen=True)
@@ -103,6 +116,16 @@ def agrupar_por_periodo_e_causa(
         chave = (divergencia.periodo, divergencia.causa)
         grupos[chave] = grupos.get(chave, Total()).somar(divergencia)
     return dict(sorted(grupos.items()))
+
+
+def valor_em_aberto(participantes: Iterable[Participante]) -> int:
+    """Diferença entre a soma dos internos e a dos externos."""
+    return abs(
+        sum(
+            item.pagamento.valor_centavos * (1 if item.origem == Origem.INTERNO else -1)
+            for item in participantes
+        )
+    )
 
 
 def classificar(
@@ -247,17 +270,19 @@ def _criar_divergencia(
         causa = _causa_da_diferenca(diferenca_valor, diferenca_dias)
 
     # Os relacionados não entram na conta: cada um já está compensado pelo seu par.
-    em_aberto = abs(
-        sum(
-            item.pagamento.valor_centavos * (1 if item.origem == Origem.INTERNO else -1)
-            for item in candidatos
-        )
-    )
+    em_aberto = valor_em_aberto(candidatos)
+    # Data incorreta quase não deixa valor em aberto; sem isso, um pagamento alto
+    # com data errada ficaria no fim da fila.
+    prioridade = em_aberto
+    if TipoDivergencia.DATA_DIVERGENTE in tipos and diferenca_dias > LIMITE_DEFASAGEM_DIAS:
+        envolvidos = (*candidatos, *relacionados)
+        prioridade = max(em_aberto, *(item.pagamento.valor_centavos for item in envolvidos))
     return Divergencia(
         tipos=tipos,
         causa=causa,
-        severidade=_severidade(tipos, em_aberto),
+        severidade=_severidade(tipos, prioridade),
         valor_em_aberto_centavos=em_aberto,
+        valor_de_prioridade_centavos=prioridade,
         periodo=_periodo([*candidatos, *relacionados]),
         pendentes=tuple(sorted(candidatos, key=_ordem)),
         relacionados=tuple(sorted(relacionados, key=_ordem)),
@@ -274,10 +299,10 @@ def _causa_da_diferenca(diferenca_valor: int, diferenca_dias: int) -> CausaProva
     return CausaProvavel.DEFASAGEM_DE_DATA
 
 
-def _severidade(tipos: tuple[TipoDivergencia, ...], em_aberto_centavos: int) -> Severidade:
-    if em_aberto_centavos >= SEVERIDADE_ALTA_CENTAVOS:
+def _severidade(tipos: tuple[TipoDivergencia, ...], valor_centavos: int) -> Severidade:
+    if valor_centavos >= SEVERIDADE_ALTA_CENTAVOS:
         return Severidade.ALTA
-    if em_aberto_centavos >= SEVERIDADE_MEDIA_CENTAVOS:
+    if valor_centavos >= SEVERIDADE_MEDIA_CENTAVOS:
         return Severidade.MEDIA
     if TipoDivergencia.DUPLICADO in tipos or TipoDivergencia.AMBIGUO in tipos:
         return Severidade.MEDIA
@@ -291,11 +316,11 @@ def _periodo(participantes: list[Participante]) -> str:
     return min(datas[Origem.INTERNO] or datas[Origem.EXTERNO]).isoformat()[:7]
 
 
-def _prioridade(divergencia: Divergencia) -> tuple[int, int, str, tuple[bool, str]]:
+def _prioridade(divergencia: Divergencia) -> tuple[int, int, date, tuple[bool, str]]:
     return (
         list(Severidade).index(divergencia.severidade),
-        -divergencia.valor_em_aberto_centavos,
-        divergencia.periodo,
+        -divergencia.valor_de_prioridade_centavos,
+        divergencia.pendente_desde,
         _ordem(divergencia.pendentes[0]),
     )
 

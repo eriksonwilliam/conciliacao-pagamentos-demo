@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -136,8 +137,8 @@ def test_divergencias_mostra_totais_grupos_e_procedencia(
     assert arquivo_do_banco.read_bytes() == antes
 
     assert saida.startswith(
-        "Registros: 20\n  conciliados: 2\n  em divergência: 18\n"
-        "Divergências: 9 (1482.80 em aberto)\nPor tipo:\n"
+        "Registros: 20\n  conciliados: 2\n  em divergência: 18\n  esperados: 0\n"
+        "Divergências: 9 (1482.80 em aberto)\nCasos esperados: 0 (0.00 em aberto)\nPor tipo:\n"
     )
     assert "  duplicado: 1 (80.00 em aberto)\n" in saida
     assert "  2026-03 valor_alterado: 1 (120.00 em aberto)\n" in saida
@@ -155,3 +156,59 @@ def test_divergencias_em_banco_sem_registros(
     banco.touch()
     assert executar(["divergencias", "--banco", str(banco)]) == 0
     assert capsys.readouterr().out.endswith("  ambiguo: 0 (0.00 em aberto)\n")
+
+
+def test_revisao_completa_pela_linha_de_comando(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    banco = ["--banco", str(tmp_path / "demo.db")]
+    assinatura = ["--autor", "FIC-ana", "--comentario", "conferido"]
+
+    def rodar(*argumentos: str, codigo: int = 0) -> str:
+        assert executar([*argumentos, *banco]) == codigo
+        saida = capsys.readouterr()
+        return saida.err if codigo else saida.out
+
+    for origem in ("interno", "externo"):
+        rodar("importar", str(DADOS / f"revisao-{origem}s.csv"), "--origem", origem)
+    rodar("conciliar")
+
+    inicial = rodar("fila")
+    assert inicial.startswith("Na fila: 4 (840.30 em aberto)\n")
+    assert (
+        "[alta] data_divergente: 0.00 em aberto"
+        " (priorizado pelo valor envolvido, 5000.00), 2026-05, data_incorreta\n"
+    ) in inicial
+    codigos = re.findall(r"^Caso (\w+), idade \d+ dia", inicial, re.MULTILINE)
+    assert len(codigos) == 4
+
+    rodar("casar", "--interno", "FIC-INT-0302", "--externo", "FIC-EXT-0392", *assinatura)
+    rodar("manter", codigos[0], *assinatura)
+    saida = rodar("esperado", codigos[3], *assinatura)
+    assert saida.startswith("Decisão registrada\n  3. esperado, FIC-ana, ")
+
+    revisada = rodar("fila")
+    assert revisada.startswith(
+        "Na fila: 1 (0.00 em aberto)\n"
+        "Casos esperados: 1 (0.30 em aberto)\n"
+        "Registros conciliados: 2 de 6\n"
+    )
+    assert "    última análise: FIC-ana: conferido\n" in revisada
+    assert "  esperados: 2\n" in rodar("divergencias")
+
+    for numero in ("1", "2", "3"):
+        rodar("desfazer", numero, *assinatura)
+    assert rodar("fila") == inicial
+
+    historico = rodar("historico")
+    assert historico.startswith("Decisões: 6\n  1. casar, FIC-ana, ")
+    assert "    registros: interno FIC-INT-0302, externo FIC-EXT-0392\n" in historico
+    assert "    desfeita pela decisão 4\n" in historico
+    assert "  4. desfazer a decisão 1, FIC-ana, " in historico
+
+    assert "Decisão recusada: a decisão 1 já foi desfeita" in rodar(
+        "desfazer", "1", *assinatura, codigo=1
+    )
+    assert "autor deve ser fictício" in rodar(
+        "manter", codigos[0], "--autor", "ana", "--comentario", "x", codigo=1
+    )

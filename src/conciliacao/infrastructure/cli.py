@@ -4,7 +4,7 @@ import sys
 import uuid
 from collections.abc import Sequence
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from conciliacao.application.classificar_divergencias import (
@@ -14,6 +14,7 @@ from conciliacao.application.classificar_divergencias import (
 )
 from conciliacao.application.conciliar_registros import ConciliarRegistros
 from conciliacao.application.importar_arquivo import ImportarArquivo, ResultadoImportacao
+from conciliacao.application.revisar_divergencias import RevisarDivergencias
 from conciliacao.domain.casamento import Conciliacao, Pendencia
 from conciliacao.domain.divergencia import (
     Divergencia,
@@ -24,6 +25,13 @@ from conciliacao.domain.divergencia import (
     totalizar_por_tipo,
 )
 from conciliacao.domain.importacao import ArquivoInvalido, Origem
+from conciliacao.domain.revisao import (
+    Acao,
+    Assinatura,
+    Decisao,
+    DecisaoInvalida,
+    ultima_analise,
+)
 from conciliacao.infrastructure.repositorio_sqlite import RepositorioSqlite
 
 
@@ -33,6 +41,9 @@ def executar(argumentos: Sequence[str] | None = None) -> int:
         resumo = opcoes.comando(opcoes)
     except ArquivoInvalido as erro:
         print(f"Arquivo recusado: {erro}", file=sys.stderr)
+        return 1
+    except DecisaoInvalida as erro:
+        print(f"Decisão recusada: {erro}", file=sys.stderr)
         return 1
     except ConciliacaoDesatualizada as erro:
         print(f"{erro}; execute o comando conciliar antes", file=sys.stderr)
@@ -60,6 +71,34 @@ def _conciliar(opcoes: argparse.Namespace) -> str:
 def _listar_divergencias(opcoes: argparse.Namespace) -> str:
     with closing(_abrir_banco_existente(opcoes.banco)) as conexao:
         return formatar_divergencias(ClassificarDivergencias(RepositorioSqlite(conexao)).executar())
+
+
+def _mostrar_fila(opcoes: argparse.Namespace) -> str:
+    with closing(_abrir_banco_existente(opcoes.banco)) as conexao:
+        relacao = ClassificarDivergencias(RepositorioSqlite(conexao)).executar()
+        return formatar_fila(relacao, _agora().date())
+
+
+def _decidir(opcoes: argparse.Namespace) -> str:
+    assinatura = Assinatura(opcoes.autor, opcoes.comentario)
+    with closing(_abrir_banco_existente(opcoes.banco)) as conexao:
+        revisar = RevisarDivergencias(RepositorioSqlite(conexao), _agora)
+        match opcoes.acao:
+            case Acao.CASAR:
+                decisao = revisar.casar(opcoes.interno, opcoes.externo, assinatura)
+            case Acao.ESPERADO:
+                decisao = revisar.marcar_como_esperado(opcoes.codigo, assinatura)
+            case Acao.MANTER:
+                decisao = revisar.manter_pendente(opcoes.codigo, assinatura)
+            case _:
+                decisao = revisar.desfazer(opcoes.numero, assinatura)
+    return f"Decisão registrada\n{_formatar_decisao(decisao)}"
+
+
+def _mostrar_historico(opcoes: argparse.Namespace) -> str:
+    with closing(_abrir_banco_existente(opcoes.banco)) as conexao:
+        historico = RevisarDivergencias(RepositorioSqlite(conexao), _agora).historico()
+    return formatar_historico(historico)
 
 
 def _abrir_banco_existente(banco: Path) -> sqlite3.Connection:
@@ -148,7 +187,9 @@ def formatar_divergencias(relacao: RelacaoDeDivergencias) -> str:
         f"Registros: {relacao.total_registros}",
         f"  conciliados: {relacao.total_conciliados}",
         f"  em divergência: {relacao.total_em_divergencia}",
+        f"  esperados: {relacao.total_esperados}",
         f"Divergências: {_formatar_total(totalizar(divergencias))}",
+        f"Casos esperados: {_formatar_total(totalizar(relacao.esperadas))}",
         "Por tipo:",
     ]
     partes += [
@@ -167,6 +208,49 @@ def formatar_divergencias(relacao: RelacaoDeDivergencias) -> str:
     return "\n".join(partes)
 
 
+def formatar_fila(relacao: RelacaoDeDivergencias, hoje: date) -> str:
+    partes = [
+        f"Na fila: {_formatar_total(totalizar(relacao.divergencias))}",
+        f"Casos esperados: {_formatar_total(totalizar(relacao.esperadas))}",
+        f"Registros conciliados: {relacao.total_conciliados} de {relacao.total_registros}",
+    ]
+    for divergencia in relacao.divergencias:
+        dias = max(0, (hoje - divergencia.pendente_desde).days)
+        partes.append(f"Caso {divergencia.codigo}, idade {dias} dia(s)")
+        partes += _formatar_divergencia(divergencia, relacao)
+        analise = ultima_analise(divergencia, relacao.historico)
+        if analise is not None:
+            partes.append(
+                f"    última análise: {analise.assinatura.autor}: {analise.assinatura.comentario}"
+            )
+    return "\n".join(partes)
+
+
+def formatar_historico(historico: list[Decisao]) -> str:
+    anuladas = {decisao.anula: decisao.numero for decisao in historico}
+    partes = [f"Decisões: {len(historico)}"]
+    for decisao in historico:
+        texto = _formatar_decisao(decisao)
+        if decisao.numero in anuladas:
+            texto += f"\n    desfeita pela decisão {anuladas[decisao.numero]}"
+        partes.append(texto)
+    return "\n".join(partes)
+
+
+def _formatar_decisao(decisao: Decisao) -> str:
+    acao = str(decisao.acao)
+    if decisao.anula is not None:
+        acao += f" a decisão {decisao.anula}"
+    registros = sorted(decisao.registros, key=lambda item: (item[0] != Origem.INTERNO, item[1]))
+    return (
+        f"  {decisao.numero}. {acao}, {decisao.assinatura.autor},"
+        f" {decisao.decidida_em.isoformat()}\n"
+        f"    comentário: {decisao.assinatura.comentario}\n"
+        f"    registros: {', '.join(' '.join(item) for item in registros)}\n"
+        f"    valor em aberto: {_formatar_centavos(decisao.valor_em_aberto_centavos)}"
+    )
+
+
 def _formatar_divergencia(divergencia: Divergencia, relacao: RelacaoDeDivergencias) -> list[str]:
     def formatar(participante: Participante, situacao: str) -> str:
         pagamento = participante.pagamento
@@ -178,9 +262,13 @@ def _formatar_divergencia(divergencia: Divergencia, relacao: RelacaoDeDivergenci
             f" importação {procedencia.importacao_id})"
         )
 
+    prioridade = ""
+    if divergencia.valor_de_prioridade_centavos != divergencia.valor_em_aberto_centavos:
+        valor = _formatar_centavos(divergencia.valor_de_prioridade_centavos)
+        prioridade = f" (priorizado pelo valor envolvido, {valor})"
     return [
         f"  [{divergencia.severidade}] {' + '.join(divergencia.tipos)}:"
-        f" {_formatar_centavos(divergencia.valor_em_aberto_centavos)} em aberto,"
+        f" {_formatar_centavos(divergencia.valor_em_aberto_centavos)} em aberto{prioridade},"
         f" {divergencia.periodo}, {divergencia.causa}",
         *(formatar(item, "pendente") for item in divergencia.pendentes),
         *(formatar(item, "já casado") for item in divergencia.relacionados),
@@ -206,6 +294,31 @@ def _criar_analisador() -> argparse.ArgumentParser:
     conciliar.set_defaults(comando=_conciliar)
     divergencias = comandos.add_parser("divergencias", help="classifica o que não conciliou")
     divergencias.set_defaults(comando=_listar_divergencias)
-    for comando in (importar, conciliar, divergencias):
+    fila = comandos.add_parser("fila", help="lista os casos a revisar, por prioridade")
+    fila.set_defaults(comando=_mostrar_fila)
+    historico = comandos.add_parser("historico", help="mostra todas as decisões")
+    historico.set_defaults(comando=_mostrar_historico)
+
+    casar = comandos.add_parser(Acao.CASAR, help="casa manualmente dois registros pendentes")
+    casar.add_argument("--interno", required=True)
+    casar.add_argument("--externo", required=True)
+    esperado = comandos.add_parser(Acao.ESPERADO, help="tira da fila um caso esperado")
+    esperado.add_argument("codigo")
+    manter = comandos.add_parser(Acao.MANTER, help="registra a análise e mantém o caso na fila")
+    manter.add_argument("codigo")
+    desfazer = comandos.add_parser(Acao.DESFAZER, help="desfaz uma decisão")
+    desfazer.add_argument("numero", type=int)
+    decisoes = {
+        Acao.CASAR: casar,
+        Acao.ESPERADO: esperado,
+        Acao.MANTER: manter,
+        Acao.DESFAZER: desfazer,
+    }
+    for acao, comando in decisoes.items():
+        comando.add_argument("--autor", required=True, help="autor fictício, como FIC-ana")
+        comando.add_argument("--comentario", required=True)
+        comando.set_defaults(comando=_decidir, acao=acao)
+
+    for comando in (importar, conciliar, divergencias, fila, historico, *decisoes.values()):
         comando.add_argument("--banco", type=Path, default=Path("conciliacao.db"))
     return analisador

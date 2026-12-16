@@ -4,6 +4,7 @@ from conciliacao.application.ports import ConsultaDeRegistros
 from conciliacao.domain.casamento import casar
 from conciliacao.domain.divergencia import Divergencia, classificar
 from conciliacao.domain.importacao import Origem, Procedencia
+from conciliacao.domain.revisao import Decisao, separar_esperadas
 
 
 class ConciliacaoDesatualizada(Exception):
@@ -12,13 +13,21 @@ class ConciliacaoDesatualizada(Exception):
 
 @dataclass(frozen=True)
 class RelacaoDeDivergencias:
+    """As divergências em aberto formam a fila; as esperadas já saíram dela."""
+
     total_conciliados: int
     divergencias: tuple[Divergencia, ...]
+    esperadas: tuple[Divergencia, ...]
+    historico: list[Decisao]
     procedencias: dict[tuple[Origem, str], Procedencia]
 
     @property
     def total_em_divergencia(self) -> int:
         return sum(len(divergencia.pendentes) for divergencia in self.divergencias)
+
+    @property
+    def total_esperados(self) -> int:
+        return sum(len(divergencia.pendentes) for divergencia in self.esperadas)
 
     @property
     def total_registros(self) -> int:
@@ -31,16 +40,26 @@ class ClassificarDivergencias:
 
     def executar(self) -> RelacaoDeDivergencias:
         with self.consulta.transacao():
-            internos = self.consulta.listar_pagamentos(Origem.INTERNO)
-            externos = self.consulta.listar_pagamentos(Origem.EXTERNO)
-            casamentos = self.consulta.listar_casamentos()
-            procedencias = self.consulta.listar_procedencias()
+            return levantar_divergencias(self.consulta)
 
-        novos, pendencias = casar(internos, externos, casamentos)
-        if novos:
-            raise ConciliacaoDesatualizada(f"há {len(novos)} par(es) ainda não conciliado(s)")
-        return RelacaoDeDivergencias(
-            total_conciliados=2 * len(casamentos),
-            divergencias=classificar(internos, externos, casamentos, pendencias),
-            procedencias=procedencias,
-        )
+
+def levantar_divergencias(consulta: ConsultaDeRegistros) -> RelacaoDeDivergencias:
+    """Deve ser chamada dentro de uma transação da consulta."""
+    internos = consulta.listar_pagamentos(Origem.INTERNO)
+    externos = consulta.listar_pagamentos(Origem.EXTERNO)
+    casamentos = consulta.listar_casamentos()
+    historico = consulta.listar_decisoes()
+
+    novos, pendencias = casar(internos, externos, casamentos)
+    if novos:
+        raise ConciliacaoDesatualizada(f"há {len(novos)} par(es) ainda não conciliado(s)")
+    fila, esperadas = separar_esperadas(
+        classificar(internos, externos, casamentos, pendencias), historico
+    )
+    return RelacaoDeDivergencias(
+        total_conciliados=2 * len(casamentos),
+        divergencias=fila,
+        esperadas=esperadas,
+        historico=historico,
+        procedencias=consulta.listar_procedencias(),
+    )
